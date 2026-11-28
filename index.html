@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MyNewsLens - Real-Time AI News Radar</title>
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📰</text></svg>">
+</head>
+<body>
+    <div class="app-layout">
+        <!-- Top Navigation -->
+        <header class="app-header">
+            <div class="brand-group">
+                <div class="brand-logo">📰</div>
+                <div class="brand-text">
+                    <div class="brand-row">
+                        <h1 class="brand-title">MyNewsLens</h1>
+                        <span class="pulse-badge"><span class="pulse-dot"></span> LIVE RADAR</span>
+                    </div>
+                    <span class="brand-tagline">Real-time Multi-Source Ingestion &bull; 100% Local AI Digest</span>
+                </div>
+            </div>
+
+            <div class="header-actions">
+                <div class="engine-control-group">
+                    <select id="modelSelector" class="select-chip" title="Select AI Engine">
+                        <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC" selected>WebGPU Llama 3.2 1B (Ultra-Fast)</option>
+                        <option value="local-qwen">Local Qwen 27B (:8081)</option>
+                        <option value="Llama-3.2-3B-Instruct-q4f16_1-MLC">WebGPU Llama 3.2 3B (Balanced)</option>
+                        <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">WebGPU Qwen 2.5 0.5B (Micro)</option>
+                    </select>
+                    <div class="engine-badge" id="engineBadge">
+                        <span class="badge-icon">⚡</span> WebGPU Llama 3.2 1B Ready
+                    </div>
+                </div>
+                <div class="refresh-control">
+                    <span class="countdown-text" id="countdownLabel">Refreshing in 3m</span>
+                    <button class="btn btn-secondary btn-sm" id="btnRefreshNow" title="Refresh Live Feeds">
+                        <span class="btn-icon">🔄</span> Refresh
+                    </button>
+                </div>
+                <button class="btn btn-secondary btn-sm btn-weather-toggle" id="btnWeatherMap" title="View Live Kinetic Weather Radar & Forecast">
+                    <span class="btn-icon">⛈️</span> Weather Radar
+                </button>
+                <button class="btn btn-secondary btn-sm btn-theme-toggle" id="btnThemeToggle" title="Toggle Day / Night Theme">
+                    <span id="themeToggleIcon">☀️</span> <span id="themeToggleText">Day Mode</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Main Content Area -->
+        <main class="main-container">
+            <!-- GPU Loading Progress Bar -->
+            <div class="gpu-progress-wrap" id="gpuProgressWrap" style="display: none;">
+                <div class="gpu-progress-track">
+                    <div class="gpu-progress-fill" id="gpuProgressFill"></div>
+                </div>
+                <div class="gpu-progress-label" id="gpuProgressLabel">Initializing WebGPU weights...</div>
+            </div>
+            <!-- AI Daily Briefing Banner -->
+            <section class="briefing-card" id="briefingSection">
+                <div class="briefing-header">
+                    <div class="briefing-title-group">
+                        <span class="briefing-icon">🌐</span>
+                        <div>
+                            <h2 class="briefing-title">Executive Global Intelligence Briefing</h2>
+                            <p class="briefing-desc">AI synthesizes today's top stories across world events, tech, and financial markets into an objective macro view.</p>
+                        </div>
+                    </div>
+                    <button class="btn btn-primary" id="btnGenerateBriefing">
+                        <span class="btn-icon">⚡</span> Generate Today's Briefing
+                    </button>
+                </div>
+                
+                <div class="briefing-content" id="briefingContent" style="display: none;">
+                    <div class="briefing-loading" id="briefingLoading" style="display: none;">
+                        <div class="spinner"></div>
+                        <span>Qwen 27B is reading across all 130+ headlines and synthesizing trends...</span>
+                    </div>
+                    <div class="briefing-body markdown-body" id="briefingBody"></div>
+                </div>
+            </section>
+
+            <!-- Search & Filter Controls -->
+            <section class="toolbar-section">
+                <div class="search-wrap">
+                    <span class="search-icon">🔍</span>
+                    <input type="text" id="searchInput" class="search-input" placeholder="Search live headlines, companies, or topics (e.g. Trump, Nvidia, Bitcoin, AI, NASA)...">
+                    <button class="btn-clear-search" id="btnClearSearch" style="display: none;">✕</button>
+                </div>
+
+                <div class="filter-row">
+                    <div class="category-pills" id="categoryPills">
+                        <button class="cat-pill active" data-cat="all">All Stories <span class="pill-count" id="countAll">0</span></button>
+                        <button class="cat-pill" data-cat="World">🌍 World <span class="pill-count" id="countWorld">0</span></button>
+                        <button class="cat-pill" data-cat="Tech">💻 Tech &amp; Dev <span class="pill-count" id="countTech">0</span></button>
+                        <button class="cat-pill" data-cat="Markets">📈 Markets <span class="pill-count" id="countMarkets">0</span></button>
+                        <button class="cat-pill" data-cat="US">🇺🇸 US <span class="pill-count" id="countUS">0</span></button>
+                        <button class="cat-pill" data-cat="Sports">🏅 Sports <span class="pill-count" id="countSports">0</span></button>
+                        <button class="cat-pill" data-cat="Space">🚀 Space <span class="pill-count" id="countSpace">0</span></button>
+                        <button class="cat-pill" data-cat="Science">🔬 Science <span class="pill-count" id="countScience">0</span></button>
+                    </div>
+
+                    <div class="time-filter-pills" id="timeFilterPills">
+                        <button class="time-pill active" data-time="all" title="All publishing hours">⏱️ All Hours</button>
+                        <button class="time-pill" data-time="day" title="Stories published during Daytime (6 AM - 6 PM)">☀️ Day Stories</button>
+                        <button class="time-pill" data-time="night" title="Stories published Overnight (6 PM - 6 AM)">🌙 Night Stories</button>
+                    </div>
+
+                    <div class="source-pills" id="sourcePills">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+            </section>
+
+            <!-- Stories Stream Grid -->
+            <section class="stories-section">
+                <div class="stories-header">
+                    <h3 class="stories-count-label" id="storiesStatusLabel">Loading live news streams...</h3>
+                    <div class="layout-toggles">
+                        <span class="live-clock" id="liveClock">--:--:--</span>
+                    </div>
+                </div>
+
+                <div class="news-grid" id="newsGrid">
+                    <!-- Cards will be populated here -->
+                </div>
+            </section>
+        </main>
+
+        <!-- Weather Radar Modal -->
+        <div class="weather-modal-backdrop" id="weatherModal" style="display: none;">
+            <div class="weather-modal-container">
+                <div class="weather-modal-header">
+                    <div class="weather-header-left">
+                        <span class="weather-modal-icon">⛈️</span>
+                        <div>
+                            <h3 class="weather-modal-title">Live Kinetic Weather Radar &amp; Forecast Map</h3>
+                            <span class="weather-modal-subtitle">NOAA High-Resolution Forecast &bull; Procedural Kinetic Storms &bull; 21 US Hubs</span>
+                        </div>
+                    </div>
+                    <div class="weather-header-actions">
+                        <a href="http://localhost:5080/" target="_blank" class="btn-weather-popout" id="linkWeatherPopout" title="Open in separate tab">
+                            <span>↗</span> <span>Open Fullscreen (:5080)</span>
+                        </a>
+                        <button class="btn-close-weather" id="btnCloseWeather" title="Close Weather Map (Esc)">✕</button>
+                    </div>
+                </div>
+                <div class="weather-modal-body">
+                    <iframe id="weatherIframe" class="weather-frame" src="about:blank" title="Animated Weather Map"></iframe>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <footer class="app-footer">
+            <div class="footer-content">
+                <span>MyNewsLens &bull; Part of the Lens Suite</span>
+                <span>100% Private Local Inference &bull; No Tracking &bull; Zero Cloud Telemetry</span>
+            </div>
+        </footer>
+    </div>
+
+    <script type="module" src="js/app.js"></script>
+</body>
+</html>
