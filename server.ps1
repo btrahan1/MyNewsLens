@@ -283,7 +283,11 @@ try {
 
         # Static File Serving
         if ($path -eq "/" -or $path -eq "") { $path = "/index.html" }
+        if ($path.EndsWith("/")) { $path += "index.html" }
         $localPath = Join-Path $scriptDir ($path.TrimStart('/').Replace('/', '\'))
+        if ((Test-Path $localPath -PathType Container) -and (Test-Path (Join-Path $localPath "index.html"))) {
+            $localPath = Join-Path $localPath "index.html"
+        }
 
         if (Test-Path $localPath -PathType Leaf) {
             $ext = [System.IO.Path]::GetExtension($localPath).ToLower()

@@ -26,6 +26,7 @@
                 <div class="engine-control-group">
                     <select id="modelSelector" class="select-chip" title="Select AI Engine">
                         <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC" selected>WebGPU Llama 3.2 1B (Ultra-Fast)</option>
+                        <option value="instant-smart">⚡ Instant Smart Digest (No Download)</option>
                         <option value="local-qwen">Local Qwen 27B (:8081)</option>
                         <option value="Llama-3.2-3B-Instruct-q4f16_1-MLC">WebGPU Llama 3.2 3B (Balanced)</option>
                         <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">WebGPU Qwen 2.5 0.5B (Micro)</option>
@@ -141,8 +142,8 @@
                         </div>
                     </div>
                     <div class="weather-header-actions">
-                        <a href="http://localhost:5080/" target="_blank" class="btn-weather-popout" id="linkWeatherPopout" title="Open in separate tab">
-                            <span>↗</span> <span>Open Fullscreen (:5080)</span>
+                        <a href="./weather/" target="_blank" class="btn-weather-popout" id="linkWeatherPopout" title="Open in separate tab">
+                            <span>↗</span> <span>Open Fullscreen</span>
                         </a>
                         <button class="btn-close-weather" id="btnCloseWeather" title="Close Weather Map (Esc)">✕</button>
                     </div>

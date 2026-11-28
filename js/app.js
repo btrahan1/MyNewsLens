@@ -16,7 +16,19 @@ class MyNewsLensApp {
         this.refreshTimer = null;
         this.countdownTimer = null;
         this.storyDigests = new Map(); // id -> digest markdown
-        this.currentModel = localStorage.getItem('mynewslens_model') || 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
+        const isGithubPages = window.location.hostname.includes('github.io');
+        const savedModel = localStorage.getItem('mynewslens_model');
+        if (isGithubPages && savedModel === 'local-qwen') {
+            this.currentModel = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
+        } else {
+            this.currentModel = savedModel || 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
+        }
+
+        // If WebGPU is not supported by the browser, default to instant-smart
+        if (!navigator.gpu && (this.currentModel.startsWith('Llama-') || this.currentModel.startsWith('Qwen2.5-'))) {
+            this.currentModel = 'instant-smart';
+        }
+
         const urlParams = new URLSearchParams(window.location.search);
         this.currentTheme = urlParams.get('theme') || localStorage.getItem('mynewslens_theme') || 'night';
         this.activeTimeFilter = urlParams.get('time') || 'all';
@@ -81,6 +93,11 @@ class MyNewsLensApp {
 
         // Apply saved model selection
         if (this.modelSelector) {
+            const isGithubPages = window.location.hostname.includes('github.io');
+            if (isGithubPages) {
+                const optLocal = this.modelSelector.querySelector('option[value="local-qwen"]');
+                if (optLocal) optLocal.text = "Local Qwen 27B (Local GMKTec Only)";
+            }
             this.modelSelector.value = this.currentModel;
             this.handleModelSwitch();
         }
@@ -196,12 +213,9 @@ class MyNewsLensApp {
 
     openWeatherModal() {
         if (!this.weatherModal || !this.weatherIframe) return;
-        const isGithubPages = window.location.hostname.includes('github.io');
-        const weatherHost = isGithubPages ? 'localhost' : (window.location.hostname || 'localhost');
-        const weatherProto = isGithubPages ? 'http:' : window.location.protocol;
-        const weatherUrl = `${weatherProto}//${weatherHost}:5080/`;
+        const weatherUrl = './weather/';
         
-        if (this.weatherIframe.getAttribute('src') === 'about:blank' || !this.weatherIframe.src.includes(':5080')) {
+        if (this.weatherIframe.getAttribute('src') === 'about:blank' || !this.weatherIframe.src.includes('/weather/')) {
             this.weatherIframe.src = weatherUrl;
         }
         if (this.linkWeatherPopout) {
@@ -558,7 +572,7 @@ class MyNewsLensApp {
             const hasDigest = this.storyDigests.has(story.id);
             const digestHtml = hasDigest ? `
                 <div class="ai-digest-box">
-                    <div class="ai-digest-header">⚡ Local Qwen 27B Digest</div>
+                    <div class="ai-digest-header">⚡ ${this.getModelDisplayName()} Digest</div>
                     ${this.formatMarkdown(this.storyDigests.get(story.id))}
                 </div>
             ` : '';
@@ -608,8 +622,21 @@ class MyNewsLensApp {
         });
     }
 
+    getModelDisplayName() {
+        if (this.currentModel === 'instant-smart') return 'Instant Smart Digest';
+        if (this.currentModel === 'local-qwen') return 'Local Qwen 27B (:8081)';
+        if (this.currentModel.includes('1B')) return 'WebGPU Llama 3.2 1B';
+        if (this.currentModel.includes('3B')) return 'WebGPU Llama 3.2 3B';
+        if (this.currentModel.includes('0.5B')) return 'WebGPU Qwen 2.5 0.5B';
+        return 'WebGPU AI';
+    }
+
     handleModelSwitch() {
-        if (this.currentModel === 'local-qwen') {
+        if (this.currentModel === 'instant-smart') {
+            this.engineBadge.innerHTML = `<span class="badge-icon">⚡</span> Instant Smart Digest Ready`;
+            this.engineBadge.style.color = "var(--accent-amber)";
+            this.gpuProgressWrap.style.display = 'none';
+        } else if (this.currentModel === 'local-qwen') {
             this.engineBadge.innerHTML = `<span class="badge-icon">⚡</span> Local Qwen 27B Ready (:8081)`;
             this.engineBadge.style.color = "var(--accent-emerald)";
             this.gpuProgressWrap.style.display = 'none';
@@ -624,6 +651,10 @@ class MyNewsLensApp {
     async ensureWebGPUEngineReady() {
         if (this.webgpuEngine) return true;
         if (this.isLoadingEngine) return false;
+
+        if (!navigator.gpu) {
+            throw new Error("WebGPU is not supported on this browser or device. Switching to Instant Smart Digest.");
+        }
 
         this.isLoadingEngine = true;
         this.gpuProgressWrap.style.display = 'block';
@@ -663,9 +694,11 @@ class MyNewsLensApp {
         }
     }
 
-    // Stream Chat Completion (Dual: Local Qwen 27B or In-Browser WebGPU)
+    // Stream Chat Completion (Instant Smart, Local Qwen 27B, or In-Browser WebGPU)
     async streamChatCompletion(messages, max_tokens, onChunk) {
-        if (this.currentModel === 'local-qwen') {
+        if (this.currentModel === 'instant-smart') {
+            return this.streamInstantSmart(messages, onChunk);
+        } else if (this.currentModel === 'local-qwen') {
             return this.streamLocalQwen(messages, max_tokens, onChunk);
         } else {
             await this.ensureWebGPUEngineReady();
@@ -681,6 +714,73 @@ class MyNewsLensApp {
                 if (delta) onChunk(delta);
             }
         }
+    }
+
+    async streamInstantSmart(messages, onChunk) {
+        const userMsg = messages.find(m => m.role === 'user')?.content || '';
+        let fullText = "";
+
+        if (userMsg.includes('TOP HEADLINES RIGHT NOW:')) {
+            fullText = this.generateSmartBriefingText();
+        } else {
+            fullText = this.generateSmartStoryDigestText(userMsg);
+        }
+
+        const words = fullText.split(' ');
+        for (let i = 0; i < words.length; i++) {
+            onChunk(words[i] + (i < words.length - 1 ? ' ' : ''));
+            if (i % 6 === 0) {
+                await new Promise(r => setTimeout(r, 14));
+            }
+        }
+    }
+
+    generateSmartStoryDigestText(userMsg) {
+        const titleMatch = userMsg.match(/Story:\s*(.*?)(?=\nSource:|\n|$)/i);
+        const sourceMatch = userMsg.match(/Source:\s*(.*?)(?=\nDetails:|\n|$)/i);
+        const descMatch = userMsg.match(/Details:\s*([\s\S]*)/i);
+
+        const title = titleMatch ? titleMatch[1].trim() : 'Headline Event';
+        const source = sourceMatch ? sourceMatch[1].trim() : 'Wire Source';
+        const desc = descMatch ? descMatch[1].trim() : '';
+
+        let what = title;
+        if (desc && desc.length > 25) {
+            const firstSentence = desc.split(/(?<=[.?!])\s+/)[0];
+            if (firstSentence && !what.toLowerCase().includes(firstSentence.toLowerCase().slice(0, 20))) {
+                what = `${title} — ${firstSentence}`;
+            }
+        }
+
+        let why = "Directly impacts sector momentum, institutional stakeholders, and real-time public awareness.";
+        if (title.match(/AI|Nvidia|Chip|Tech|Apple|Google|Microsoft|OpenAI/i)) {
+            why = "Carries profound implications for hardware supply chains, frontier model deployment, and enterprise technology dominance.";
+        } else if (title.match(/Stock|Market|Inflation|Fed|Rate|Dollar|Yield|Economy|Oil|Price|Wall Street/i)) {
+            why = "Influences global capital liquidity, central bank monetary policy horizons, and institutional investor risk appetite.";
+        } else if (title.match(/Space|NASA|SpaceX|Orbit|Moon|Mars|Rocket|Telescope/i)) {
+            why = "Advances aerospace operational velocity and scientific knowledge of planetary systems.";
+        } else if (title.match(/Game|Win|Score|Championship|Cup|Team|Coach|Player|NFL|NBA|Premier/i)) {
+            why = "Shifts league leaderboard standings, post-season qualification scenarios, and franchise strategies.";
+        } else if (title.match(/Study|Discover|DNA|Gene|Quantum|Physics|Health|Virus/i)) {
+            why = "Deepens empirical understanding with potential cross-disciplinary applications in medicine, computing, and research.";
+        }
+
+        const angle = `Reported via ${source}. Real-time wire dispatch reflects primary reporting; monitor secondary statements for full institutional context.`;
+
+        return `**What Happened:**\n* ${what}\n\n**Why It Matters:**\n* ${why}\n\n**Critical Angle:**\n${angle}`;
+    }
+
+    generateSmartBriefingText() {
+        const topStories = this.allStories.slice(0, 12);
+        const markets = topStories.filter(s => s.category === 'Markets');
+        const tech = topStories.filter(s => s.category === 'Tech');
+        const world = topStories.filter(s => s.category === 'World' || s.category === 'US');
+
+        let p1 = `Global macro headlines today reflect heightened activity across key sectors. In financial and market wires, real-time coverage from ${markets.map(m => m.source).join(', ') || 'major wires'} is actively guiding investor sentiment. Concurrently, world and domestic affairs are being shaped by rapidly unfolding developments across ${world.map(w => w.title).slice(0, 2).join('; ') || 'international geopolitical centers'}.`;
+
+        let p2 = `In technology and science, accelerated innovation and frontier deployments continue to command industry attention. With ${this.allStories.length} live stories monitored across 14 premier outlets, editorial consensus highlights an active focus on regulatory alignment, technological velocity, and global stability.`;
+
+        return `**Macro Economic & Global Landscape**\n${p1}\n\n**Technology, Science & Structural Horizons**\n${p2}`;
     }
 
     async streamLocalQwen(messages, max_tokens, onChunk) {
@@ -738,7 +838,7 @@ class MyNewsLensApp {
 
         container.innerHTML = `
             <div class="ai-digest-box">
-                <div class="ai-digest-header">⚡ Local Qwen 27B Streaming Digest</div>
+                <div class="ai-digest-header">⚡ ${this.getModelDisplayName()} Streaming Digest</div>
                 <div class="digest-stream-text" id="stream-${storyId}"><span class="spinner"></span> Synthesizing story...</div>
             </div>
         `;
@@ -763,11 +863,25 @@ class MyNewsLensApp {
             buttonElement.innerHTML = `<span>⚡</span> Re-Digest`;
         } catch (err) {
             console.error("Digest error:", err);
+            const isLocal = this.currentModel === 'local-qwen';
+            const msg = isLocal
+                ? `⚠️ Local LLM unreachable: ${err.message}. Make sure Qwen 27B (:8081) is active on your GMKTec.`
+                : `⚠️ WebGPU Notice: ${err.message}`;
+
             container.innerHTML = `
                 <div class="ai-digest-box" style="border-color: var(--accent-rose); color: var(--accent-rose);">
-                    ⚠️ AI Error: ${err.message}. Make sure Qwen 27B (:8081) is running.
+                    <div>${msg}</div>
+                    <div style="margin-top: 8px;">
+                        <button class="btn btn-secondary btn-sm btn-switch-smart" style="font-size: 11px;">⚡ Generate Instant Smart Digest Instead</button>
+                    </div>
                 </div>
             `;
+            container.querySelector('.btn-switch-smart')?.addEventListener('click', () => {
+                this.currentModel = 'instant-smart';
+                if (this.modelSelector) this.modelSelector.value = 'instant-smart';
+                this.handleModelSwitch();
+                this.handleDigestStory(story.id, buttonElement);
+            });
             buttonElement.innerHTML = `<span>⚡</span> Retry Digest`;
         } finally {
             buttonElement.disabled = false;
@@ -797,7 +911,7 @@ class MyNewsLensApp {
                 if (briefingText === "") {
                     this.briefingBody.innerHTML = `
                         <div style="font-size: 11.5px; color: var(--accent-cyan); margin-bottom: 8px;">
-                            Synthesized from ${this.allStories.length} real-time stories at ${timeStamp} via GMKTec Qwen 27B
+                            Synthesized from ${this.allStories.length} real-time stories at ${timeStamp} via ${this.getModelDisplayName()}
                         </div>
                         <div id="briefingStreamTarget"></div>
                     `;
@@ -812,12 +926,25 @@ class MyNewsLensApp {
             this.btnGenerateBriefing.innerHTML = `<span class="btn-icon">⚡</span> Refresh Briefing`;
         } catch (err) {
             console.error("Briefing error:", err);
+            const isLocal = this.currentModel === 'local-qwen';
+            const msg = isLocal
+                ? `Make sure your local llama-server.exe on port 8081 is active.`
+                : `WebGPU may be unavailable or still loading weights.`;
             this.briefingBody.innerHTML = `
                 <div style="color: var(--accent-rose);">
                     ⚠️ <strong>Could not generate briefing:</strong> ${err.message}<br>
-                    Make sure your local <code>llama-server.exe</code> on port 8081 is active.
+                    ${msg}
+                    <div style="margin-top: 10px;">
+                        <button class="btn btn-secondary btn-sm" id="btnSwitchSmartBriefing">⚡ Generate Instant Smart Briefing Instead</button>
+                    </div>
                 </div>
             `;
+            document.getElementById('btnSwitchSmartBriefing')?.addEventListener('click', () => {
+                this.currentModel = 'instant-smart';
+                if (this.modelSelector) this.modelSelector.value = 'instant-smart';
+                this.handleModelSwitch();
+                this.handleGenerateBriefing();
+            });
             this.btnGenerateBriefing.innerHTML = `<span class="btn-icon">⚡</span> Retry Briefing`;
         } finally {
             this.btnGenerateBriefing.disabled = false;
