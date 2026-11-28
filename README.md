@@ -2,7 +2,12 @@
 
 **Real-Time Multi-Source News Radar &bull; 100% Local AI Intelligence Briefings &bull; Zero Cloud Telemetry**
 
-MyNewsLens is a private, lightning-fast news aggregator and AI synthesis radar running locally on your hardware. It ingests 260+ live stories across 14 premier global wire services, sports networks, tech publications, and science journals—presenting clean editorial cards with zero ad-bloat, tracking scripts, or paywall popups.
+[![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Live%20Demo-brightgreen?logo=github)](https://btrahan1.github.io/MyNewsLens/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+🌐 **Live GitHub Pages URL:** [https://btrahan1.github.io/MyNewsLens/](https://btrahan1.github.io/MyNewsLens/)
+
+MyNewsLens is a private, lightning-fast news aggregator and AI synthesis radar running locally on your hardware or purely client-side on GitHub Pages. It ingests 260+ live stories across 14 premier global wire services, sports networks, tech publications, and science journals—presenting clean editorial cards with zero ad-bloat, tracking scripts, or paywall popups.
 
 ---
 

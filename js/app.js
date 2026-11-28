@@ -196,8 +196,10 @@ class MyNewsLensApp {
 
     openWeatherModal() {
         if (!this.weatherModal || !this.weatherIframe) return;
-        const weatherHost = window.location.hostname || 'localhost';
-        const weatherUrl = `${window.location.protocol}//${weatherHost}:5080/`;
+        const isGithubPages = window.location.hostname.includes('github.io');
+        const weatherHost = isGithubPages ? 'localhost' : (window.location.hostname || 'localhost');
+        const weatherProto = isGithubPages ? 'http:' : window.location.protocol;
+        const weatherUrl = `${weatherProto}//${weatherHost}:5080/`;
         
         if (this.weatherIframe.getAttribute('src') === 'about:blank' || !this.weatherIframe.src.includes(':5080')) {
             this.weatherIframe.src = weatherUrl;
@@ -290,7 +292,7 @@ class MyNewsLensApp {
         }, 1000);
     }
 
-    // Load News from /api/news
+    // Load News from /api/news with static cached fallback (for GitHub Pages) and client-side ingestion
     async loadNews(isManual = false) {
         if (isManual) {
             this.btnRefreshNow.disabled = true;
@@ -298,10 +300,53 @@ class MyNewsLensApp {
         }
 
         try {
-            const res = await fetch('/api/news');
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-            this.allStories = Array.isArray(data) ? data : [];
+            let data = null;
+
+            // 1. First attempt: local server /api/news (when running under local server.ps1)
+            try {
+                const res = await fetch('/api/news', { cache: 'no-store' });
+                if (res.ok) {
+                    const json = await res.json();
+                    if (Array.isArray(json) && json.length > 0) {
+                        data = json;
+                    }
+                }
+            } catch (e) {
+                // Not running local PowerShell server
+            }
+
+            // 2. Second attempt: static data/news.json snapshot (bundled for GitHub Pages / static hosting)
+            if (!data || data.length === 0) {
+                try {
+                    const staticRes = await fetch('./data/news.json');
+                    if (staticRes.ok) {
+                        const json = await staticRes.json();
+                        if (Array.isArray(json) && json.length > 0) {
+                            data = json;
+                        }
+                    }
+                } catch (e) {
+                    console.warn("Static news.json fallback failed:", e);
+                }
+            }
+
+            // 3. Third attempt: dynamic client-side RSS ingestion (if manual refresh on GitHub Pages or static failed)
+            if (!data || data.length === 0 || (isManual && window.location.hostname.includes('github.io'))) {
+                try {
+                    const liveData = await this.fetchLiveFeedsClientSide();
+                    if (liveData && liveData.length > 0) {
+                        data = liveData;
+                    }
+                } catch (e) {
+                    console.warn("Client-side RSS ingestion error:", e);
+                }
+            }
+
+            if (!data || !Array.isArray(data) || data.length === 0) {
+                throw new Error("Unable to load stories from local API or static data.");
+            }
+
+            this.allStories = data;
             this.updateCounts();
             this.renderSourcePills();
             this.applyFilters();
@@ -315,6 +360,117 @@ class MyNewsLensApp {
                 this.btnRefreshNow.innerHTML = `<span class="btn-icon">🔄</span> Refresh`;
             }
         }
+    }
+
+    // Client-side fallback RSS parser for GitHub Pages and static deployments
+    async fetchLiveFeedsClientSide() {
+        const feeds = [
+            { name: "BBC", url: "https://feeds.bbci.co.uk/news/world/rss.xml", cat: "World", color: "#bb1919" },
+            { name: "NPR", url: "https://feeds.npr.org/1001/rss.xml", cat: "World", color: "#2b7cb6" },
+            { name: "ArsTechnica", url: "https://feeds.arstechnica.com/arstechnica/index", cat: "Tech", color: "#ff4e00" },
+            { name: "HackerNews", url: "https://news.ycombinator.com/rss", cat: "Tech", color: "#ff6600" },
+            { name: "Bloomberg", url: "https://news.google.com/rss/search?q=source:Bloomberg&hl=en-US&gl=US&ceid=US:en", cat: "Markets", color: "#1d4ed8" },
+            { name: "Reuters", url: "https://news.google.com/rss/search?q=source:Reuters&hl=en-US&gl=US&ceid=US:en", cat: "Markets", color: "#ea580c" },
+            { name: "CNBC", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", cat: "Markets", color: "#005594" },
+            { name: "FoxNews", url: "https://moxie.foxnews.com/google-publisher/latest.xml", cat: "US", color: "#003366" },
+            { name: "BBC Sport", url: "https://feeds.bbci.co.uk/sport/rss.xml", cat: "Sports", color: "#eab308" },
+            { name: "ESPN", url: "https://www.espn.com/espn/rss/news", cat: "Sports", color: "#dc2626" },
+            { name: "Space.com", url: "https://www.space.com/feeds/all", cat: "Space", color: "#6366f1" },
+            { name: "NASA", url: "https://www.nasa.gov/news-release/feed/", cat: "Space", color: "#0b3d91" },
+            { name: "SciTechDaily", url: "https://scitechdaily.com/feed/", cat: "Science", color: "#059669" },
+            { name: "Live Science", url: "https://www.livescience.com/feeds/all", cat: "Science", color: "#0d9488" }
+        ];
+
+        const allItems = [];
+        const cleanText = (str) => {
+            if (!str) return "";
+            const div = document.createElement("div");
+            div.innerHTML = str;
+            const text = div.textContent || div.innerText || "";
+            return text.replace(/\s+/g, " ").trim();
+        };
+
+        const calcRelativeTime = (pubDateStr) => {
+            const dt = new Date(pubDateStr);
+            if (isNaN(dt.getTime())) return "Recently";
+            const diffMin = Math.round((Date.now() - dt.getTime()) / 60000);
+            if (diffMin < 1) return "Just now";
+            if (diffMin < 60) return `${diffMin}m ago`;
+            const diffHours = Math.round(diffMin / 60);
+            if (diffHours < 24) return `${diffHours}h ago`;
+            return `${Math.round(diffHours / 24)}d ago`;
+        };
+
+        const fetchFeed = async (feed) => {
+            try {
+                // Try rss2json proxy first
+                const r2jUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feed.url)}`;
+                const r = await fetch(r2jUrl, { signal: AbortSignal.timeout(6000) });
+                if (r.ok) {
+                    const data = await r.json();
+                    if (data.status === 'ok' && Array.isArray(data.items)) {
+                        return data.items.slice(0, 20).map((item, idx) => ({
+                            id: `${feed.name.toLowerCase()}_${Date.now()}_${idx}`,
+                            title: cleanText(item.title).replace(/\s+-\s+(?:Reuters|Bloomberg(?:\.com)?|BBC News)$/i, ''),
+                            description: cleanText(item.description),
+                            link: item.link || item.guid || '',
+                            pubDate: item.pubDate || new Date().toISOString(),
+                            relativeTime: calcRelativeTime(item.pubDate),
+                            source: feed.name,
+                            category: feed.cat,
+                            color: feed.color
+                        }));
+                    }
+                }
+            } catch (e) {
+                // Fallback to allorigins raw XML
+            }
+
+            try {
+                const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(feed.url)}`;
+                const r = await fetch(proxyUrl, { signal: AbortSignal.timeout(6000) });
+                if (r.ok) {
+                    const text = await r.text();
+                    const parser = new DOMParser();
+                    const xml = parser.parseFromString(text, "text/xml");
+                    const items = xml.querySelectorAll("item");
+                    const parsed = [];
+                    for (let i = 0; i < Math.min(items.length, 20); i++) {
+                        const item = items[i];
+                        const title = cleanText(item.querySelector("title")?.textContent || "").replace(/\s+-\s+(?:Reuters|Bloomberg(?:\.com)?|BBC News)$/i, '');
+                        const description = cleanText(item.querySelector("description")?.textContent || "");
+                        const link = (item.querySelector("link")?.textContent || "").trim();
+                        const pubDate = item.querySelector("pubDate")?.textContent || "";
+                        if (title) {
+                            parsed.push({
+                                id: `${feed.name.toLowerCase()}_${Date.now()}_${i}`,
+                                title,
+                                description,
+                                link,
+                                pubDate,
+                                relativeTime: calcRelativeTime(pubDate),
+                                source: feed.name,
+                                category: feed.cat,
+                                color: feed.color
+                            });
+                        }
+                    }
+                    return parsed;
+                }
+            } catch (e) {
+                console.warn(`Failed client-side fetch for ${feed.name}:`, e);
+            }
+            return [];
+        };
+
+        const results = await Promise.allSettled(feeds.map(f => fetchFeed(f)));
+        results.forEach(res => {
+            if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+                allItems.push(...res.value);
+            }
+        });
+
+        return allItems.length > 0 ? allItems : null;
     }
 
     updateCounts() {

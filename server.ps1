@@ -138,6 +138,15 @@ function Fetch-AllNews() {
     $NewsCache.Items = @($sorted)
     $NewsCache.LastUpdated = $now
     Write-Host "[Feeder] Ingested $($sorted.Count) live stories." -ForegroundColor Green
+
+    # Persist snapshot for static / GitHub Pages fallback
+    try {
+        $json = $sorted | ConvertTo-Json -Depth 5 -Compress
+        $dataDir = Join-Path $scriptDir "data"
+        if (-not (Test-Path $dataDir)) { New-Item -ItemType Directory -Path $dataDir -Force | Out-Null }
+        [System.IO.File]::WriteAllText((Join-Path $dataDir "news.json"), $json, [System.Text.Encoding]::UTF8)
+    } catch {}
+
     return $NewsCache.Items
 }
 
