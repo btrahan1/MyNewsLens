@@ -1382,4 +1382,21 @@ class AnimatedWeatherCanvas {
 // Launch on DOM ready
 document.addEventListener('DOMContentLoaded', () => {
     window.animatedWeather = new AnimatedWeatherCanvas();
+
+    // Automated test hook for visual verification
+    if (window.location.search.includes('testAction=zoomPanCity')) {
+        setTimeout(() => {
+            if (window.animatedWeather) {
+                window.animatedWeather.setZoom(1.85, window.animatedWeather.width * 0.48, window.animatedWeather.height * 0.45);
+                window.animatedWeather.panX -= 80;
+                window.animatedWeather.panY += 30;
+                const city = window.animatedWeather.weatherData?.cities?.find(c => c.name === "Chicago");
+                if (city) {
+                    window.animatedWeather.selectedCity = city;
+                    window.animatedWeather.updatePopover(city);
+                    window.animatedWeather.cityPopover.style.display = 'block';
+                }
+            }
+        }, 1500);
+    }
 });
