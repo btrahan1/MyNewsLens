@@ -189,6 +189,20 @@ class AnimatedWeatherCanvas {
     initCanvas() {
         this.canvas = document.getElementById('radarCanvas');
         this.ctx = this.canvas.getContext('2d');
+
+        // Camera Pan & Zoom State
+        this.zoom = 1.0;
+        this.minZoom = 0.6;
+        this.maxZoom = 5.0;
+        this.panX = 0;
+        this.panY = 0;
+        this.isDragging = false;
+        this.hasMoved = false;
+        this.dragStartX = 0;
+        this.dragStartY = 0;
+        this.startPanX = 0;
+        this.startPanY = 0;
+
         this.resizeCanvas();
         window.addEventListener('resize', () => this.resizeCanvas());
     }
@@ -226,6 +240,12 @@ class AnimatedWeatherCanvas {
 
         this.btnGenerateSynopsis = document.getElementById('btnGenerateSynopsis');
         this.deskBody = document.getElementById('deskBody');
+
+        // Map Navigation Controls
+        this.btnZoomIn = document.getElementById('btnZoomIn');
+        this.btnZoomOut = document.getElementById('btnZoomOut');
+        this.btnResetView = document.getElementById('btnResetView');
+        this.labelZoomLevel = document.getElementById('labelZoomLevel');
     }
 
     attachEventListeners() {
@@ -283,18 +303,170 @@ class AnimatedWeatherCanvas {
             this.fetchWeatherData(true);
         });
 
-        // Click canvas to select city
-        this.canvas.addEventListener('click', (e) => {
+        // Interactive Map Pan & Drag
+        this.canvas.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return; // Only primary button
+            this.isDragging = true;
+            this.hasMoved = false;
+            this.dragStartX = e.clientX;
+            this.dragStartY = e.clientY;
+            this.startPanX = this.panX;
+            this.startPanY = this.panY;
+            this.canvas.classList.add('grabbing');
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!this.isDragging) return;
+            const dx = e.clientX - this.dragStartX;
+            const dy = e.clientY - this.dragStartY;
+            if (Math.hypot(dx, dy) > 4) {
+                this.hasMoved = true;
+            }
+            this.panX = this.startPanX + dx;
+            this.panY = this.startPanY + dy;
+        });
+
+        window.addEventListener('mouseup', (e) => {
+            if (!this.isDragging) return;
+            this.isDragging = false;
+            this.canvas.classList.remove('grabbing');
+            if (!this.hasMoved) {
+                const rect = this.canvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+                if (mouseX >= 0 && mouseX <= rect.width && mouseY >= 0 && mouseY <= rect.height) {
+                    this.handleCanvasClick(mouseX, mouseY);
+                }
+            }
+        });
+
+        // Wheel Zoom (Anchored to Cursor)
+        this.canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
             const rect = this.canvas.getBoundingClientRect();
             const mouseX = e.clientX - rect.left;
             const mouseY = e.clientY - rect.top;
-            this.handleCanvasClick(mouseX, mouseY);
+            const zoomFactor = e.deltaY < 0 ? 1.15 : 0.87;
+            this.setZoom(this.zoom * zoomFactor, mouseX, mouseY);
+        }, { passive: false });
+
+        // Touch Pan & Pinch Zoom for Mobile / Touchscreens
+        let initialTouchDist = 0;
+        let initialTouchZoom = 1;
+        let touchCenterX = 0;
+        let touchCenterY = 0;
+
+        this.canvas.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) {
+                this.isDragging = true;
+                this.hasMoved = false;
+                this.dragStartX = e.touches[0].clientX;
+                this.dragStartY = e.touches[0].clientY;
+                this.startPanX = this.panX;
+                this.startPanY = this.panY;
+            } else if (e.touches.length === 2) {
+                this.isDragging = false;
+                const t1 = e.touches[0];
+                const t2 = e.touches[1];
+                initialTouchDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+                initialTouchZoom = this.zoom;
+                const rect = this.canvas.getBoundingClientRect();
+                touchCenterX = ((t1.clientX + t2.clientX) / 2) - rect.left;
+                touchCenterY = ((t1.clientY + t2.clientY) / 2) - rect.top;
+            }
+        }, { passive: true });
+
+        this.canvas.addEventListener('touchmove', (e) => {
+            if (e.touches.length === 1 && this.isDragging) {
+                const dx = e.touches[0].clientX - this.dragStartX;
+                const dy = e.touches[0].clientY - this.dragStartY;
+                if (Math.hypot(dx, dy) > 5) {
+                    this.hasMoved = true;
+                }
+                this.panX = this.startPanX + dx;
+                this.panY = this.startPanY + dy;
+            } else if (e.touches.length === 2 && initialTouchDist > 0) {
+                e.preventDefault();
+                const t1 = e.touches[0];
+                const t2 = e.touches[1];
+                const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+                const scale = dist / initialTouchDist;
+                this.setZoom(initialTouchZoom * scale, touchCenterX, touchCenterY);
+            }
+        }, { passive: false });
+
+        this.canvas.addEventListener('touchend', (e) => {
+            if (e.touches.length === 0) {
+                if (this.isDragging && !this.hasMoved && e.changedTouches.length > 0) {
+                    const rect = this.canvas.getBoundingClientRect();
+                    const touchX = e.changedTouches[0].clientX - rect.left;
+                    const touchY = e.changedTouches[0].clientY - rect.top;
+                    this.handleCanvasClick(touchX, touchY);
+                }
+                this.isDragging = false;
+                initialTouchDist = 0;
+            }
         });
+
+        // Navigation Toolbar Buttons
+        if (this.btnZoomIn) {
+            this.btnZoomIn.addEventListener('click', () => {
+                this.setZoom(this.zoom * 1.3, this.width / 2, this.height / 2);
+            });
+        }
+        if (this.btnZoomOut) {
+            this.btnZoomOut.addEventListener('click', () => {
+                this.setZoom(this.zoom / 1.3, this.width / 2, this.height / 2);
+            });
+        }
+        if (this.btnResetView) {
+            this.btnResetView.addEventListener('click', () => {
+                this.resetView();
+            });
+        }
 
         // AI Synopsis Button
         this.btnGenerateSynopsis.addEventListener('click', () => {
             this.handleGenerateSynopsis();
         });
+    }
+
+    screenToWorld(sx, sy) {
+        const wx = (sx - this.panX - this.width / 2) / this.zoom + this.width / 2;
+        const wy = (sy - this.panY - this.height / 2) / this.zoom + this.height / 2;
+        return { x: wx, y: wy };
+    }
+
+    worldToScreen(wx, wy) {
+        const sx = (wx - this.width / 2) * this.zoom + this.width / 2 + this.panX;
+        const sy = (wy - this.height / 2) * this.zoom + this.height / 2 + this.panY;
+        return { x: sx, y: sy };
+    }
+
+    setZoom(newZoom, anchorX, anchorY) {
+        const clampedZoom = Math.min(this.maxZoom, Math.max(this.minZoom, newZoom));
+        if (anchorX === undefined || anchorY === undefined) {
+            anchorX = this.width / 2;
+            anchorY = this.height / 2;
+        }
+        const worldPos = this.screenToWorld(anchorX, anchorY);
+        this.panX = anchorX - this.width / 2 - (worldPos.x - this.width / 2) * clampedZoom;
+        this.panY = anchorY - this.height / 2 - (worldPos.y - this.height / 2) * clampedZoom;
+        this.zoom = clampedZoom;
+        this.updateZoomDisplay();
+    }
+
+    resetView() {
+        this.zoom = 1.0;
+        this.panX = 0;
+        this.panY = 0;
+        this.updateZoomDisplay();
+    }
+
+    updateZoomDisplay() {
+        if (this.labelZoomLevel) {
+            this.labelZoomLevel.innerText = `${Math.round(this.zoom * 100)}%`;
+        }
     }
 
     startClock() {
@@ -607,13 +779,20 @@ class AnimatedWeatherCanvas {
         this.ctx.scale(this.dpr, this.dpr);
         this.ctx.clearRect(0, 0, this.width, this.height);
 
-        // 1. Paint Deep Blue Ocean Background
+        // 1. Paint Deep Blue Ocean Background (Full canvas fill)
         const oceanGrad = this.ctx.createLinearGradient(0, 0, this.width, this.height);
         oceanGrad.addColorStop(0, "#081a36");
         oceanGrad.addColorStop(0.5, "#0b264e");
         oceanGrad.addColorStop(1, "#07162b");
         this.ctx.fillStyle = oceanGrad;
         this.ctx.fillRect(0, 0, this.width, this.height);
+
+        // Map Camera Transform (Pan and Zoom around center)
+        this.ctx.save();
+        this.ctx.translate(this.panX, this.panY);
+        this.ctx.translate(this.width / 2, this.height / 2);
+        this.ctx.scale(this.zoom, this.zoom);
+        this.ctx.translate(-this.width / 2, -this.height / 2);
 
         // 2. Draw Nautical Ocean Labels (Pacific, Atlantic, Gulf of Mexico)
         this.renderOceanLabels();
@@ -658,7 +837,8 @@ class AnimatedWeatherCanvas {
             }
         }
 
-        this.ctx.restore();
+        this.ctx.restore(); // End Map Camera Transform
+        this.ctx.restore(); // End DPR scale
     }
 
     renderOceanLabels() {
@@ -1065,13 +1245,16 @@ class AnimatedWeatherCanvas {
     handleCanvasClick(x, y) {
         if (!this.weatherData || !this.weatherData.cities) return;
 
+        // Convert click from screen coordinates to map world coordinates
+        const worldPos = this.screenToWorld(x, y);
+
         // Find nearest city
         let closest = null;
-        let minDist = 28; // threshold
+        let minDist = 28 / Math.min(1.5, Math.max(0.7, this.zoom)); // Adaptive hit threshold
 
         this.weatherData.cities.forEach(city => {
             const pos = this.project(city.lat, city.lon);
-            const dist = Math.hypot(x - pos.x, y - pos.y);
+            const dist = Math.hypot(worldPos.x - pos.x, worldPos.y - pos.y);
             if (dist < minDist) {
                 minDist = dist;
                 closest = city;
