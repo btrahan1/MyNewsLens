@@ -173,136 +173,145 @@ try {
         $request = $context.Request
         $response = $context.Response
 
-        $response.Headers.Add("Access-Control-Allow-Origin", "*")
-        $response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type")
+        try {
+            $response.Headers.Add("Access-Control-Allow-Origin", "*")
+            $response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type")
 
-        if ($request.HttpMethod -eq "OPTIONS") {
-            $response.StatusCode = 204
-            $response.Close()
-            continue
-        }
-
-        $path = $request.Url.LocalPath
-
-        # API: /api/news
-        if ($path -eq "/api/news") {
-            try {
-                $news = Fetch-AllNews
-                $json = $news | ConvertTo-Json -Depth 4
-                $buffer = [System.Text.Encoding]::UTF8.GetBytes($json)
-                $response.ContentType = "application/json; charset=utf-8"
-                $response.ContentLength64 = $buffer.Length
-                $response.OutputStream.Write($buffer, 0, $buffer.Length)
-            } catch {
-                $err = @{ error = $_.Exception.Message } | ConvertTo-Json
-                $buffer = [System.Text.Encoding]::UTF8.GetBytes($err)
-                $response.StatusCode = 500
-                $response.OutputStream.Write($buffer, 0, $buffer.Length)
+            if ($request.HttpMethod -eq "OPTIONS") {
+                $response.StatusCode = 204
+                $response.Close()
+                continue
             }
-            $response.Close()
-            continue
-        }
 
-        # API: /api/briefing
-        if ($path -eq "/api/briefing" -and $request.HttpMethod -eq "POST") {
-            try {
-                $news = Fetch-AllNews
-                $topHeadlines = ($news | Select-Object -First 12 | ForEach-Object { "- [$($_.source)] $($_.title)" }) -join "`n"
+            $path = $request.Url.LocalPath
 
-                $systemPrompt = "You are MyNewsLens Executive Editor. Provide a sharp, concise 2-paragraph morning news briefing summarizing the overarching world, tech, and market trends right now based on these headlines. Use bold headers for key themes. Be objective and engaging."
-                $userPrompt = "TOP HEADLINES RIGHT NOW:`n$topHeadlines`n`nDeliver the Executive Briefing."
-
-                $aiPayload = @{
-                    model = "qwen3.8-27b"
-                    messages = @(
-                        @{ role = "system"; content = $systemPrompt },
-                        @{ role = "user"; content = $userPrompt }
-                    )
-                    temperature = 0.3
-                    max_tokens = 600
-                } | ConvertTo-Json
-
-                $aiRes = Invoke-RestMethod -Uri "http://127.0.0.1:8081/v1/chat/completions" -Method Post -ContentType "application/json" -Body $aiPayload -TimeoutSec 30
-                $briefingText = $aiRes.choices[0].message.content
-
-                $resJson = @{ briefing = $briefingText; storyCount = $news.Count; timestamp = (Get-Date).ToString("g") } | ConvertTo-Json
-                $buffer = [System.Text.Encoding]::UTF8.GetBytes($resJson)
-                $response.ContentType = "application/json; charset=utf-8"
-                $response.ContentLength64 = $buffer.Length
-                $response.OutputStream.Write($buffer, 0, $buffer.Length)
-            } catch {
-                $err = @{ error = $_.Exception.Message } | ConvertTo-Json
-                $buffer = [System.Text.Encoding]::UTF8.GetBytes($err)
-                $response.StatusCode = 500
-                $response.OutputStream.Write($buffer, 0, $buffer.Length)
+            # API: /api/news
+            if ($path -eq "/api/news") {
+                try {
+                    $news = Fetch-AllNews
+                    $json = $news | ConvertTo-Json -Depth 4
+                    $buffer = [System.Text.Encoding]::UTF8.GetBytes($json)
+                    $response.ContentType = "application/json; charset=utf-8"
+                    $response.ContentLength64 = $buffer.Length
+                    $response.OutputStream.Write($buffer, 0, $buffer.Length)
+                } catch {
+                    $err = @{ error = $_.Exception.Message } | ConvertTo-Json
+                    $buffer = [System.Text.Encoding]::UTF8.GetBytes($err)
+                    $response.StatusCode = 500
+                    $response.ContentLength64 = $buffer.Length
+                    $response.OutputStream.Write($buffer, 0, $buffer.Length)
+                }
+                $response.Close()
+                continue
             }
-            $response.Close()
-            continue
-        }
 
-        # API: /api/digest
-        if ($path -eq "/api/digest" -and $request.HttpMethod -eq "POST") {
-            try {
-                $bodyReader = New-Object System.IO.StreamReader($request.InputStream, [System.Text.Encoding]::UTF8)
-                $postData = $bodyReader.ReadToEnd() | ConvertFrom-Json
-                $title = $postData.title
-                $desc = $postData.description
-                $src = $postData.source
+            # API: /api/briefing
+            if ($path -eq "/api/briefing" -and $request.HttpMethod -eq "POST") {
+                try {
+                    $news = Fetch-AllNews
+                    $topHeadlines = ($news | Select-Object -First 12 | ForEach-Object { "- [$($_.source)] $($_.title)" }) -join "`n"
 
-                $systemPrompt = "You are MyNewsLens Quick Digest engine. Summarize the following news item in exactly 2 bullet points (What happened, Why it matters), followed by a 1-line 'Critical Angle' on objectivity or context."
-                $userPrompt = "Story: $title`nSource: $src`nDetails: $desc"
+                    $systemPrompt = "You are MyNewsLens Executive Editor. Provide a sharp, concise 2-paragraph morning news briefing summarizing the overarching world, tech, and market trends right now based on these headlines. Use bold headers for key themes. Be objective and engaging."
+                    $userPrompt = "TOP HEADLINES RIGHT NOW:`n$topHeadlines`n`nDeliver the Executive Briefing."
 
-                $aiPayload = @{
-                    model = "qwen3.8-27b"
-                    messages = @(
-                        @{ role = "system"; content = $systemPrompt },
-                        @{ role = "user"; content = $userPrompt }
-                    )
-                    temperature = 0.2
-                    max_tokens = 300
-                } | ConvertTo-Json
+                    $aiPayload = @{
+                        model = "qwen3.8-27b"
+                        messages = @(
+                            @{ role = "system"; content = $systemPrompt },
+                            @{ role = "user"; content = $userPrompt }
+                        )
+                        temperature = 0.3
+                        max_tokens = 600
+                    } | ConvertTo-Json
 
-                $aiRes = Invoke-RestMethod -Uri "http://127.0.0.1:8081/v1/chat/completions" -Method Post -ContentType "application/json" -Body $aiPayload -TimeoutSec 15
-                $digestText = $aiRes.choices[0].message.content
+                    $aiRes = Invoke-RestMethod -Uri "http://127.0.0.1:8081/v1/chat/completions" -Method Post -ContentType "application/json" -Body $aiPayload -TimeoutSec 30
+                    $briefingText = $aiRes.choices[0].message.content
 
-                $resJson = @{ digest = $digestText; id = $postData.id } | ConvertTo-Json
-                $buffer = [System.Text.Encoding]::UTF8.GetBytes($resJson)
-                $response.ContentType = "application/json; charset=utf-8"
-                $response.ContentLength64 = $buffer.Length
-                $response.OutputStream.Write($buffer, 0, $buffer.Length)
-            } catch {
-                $err = @{ error = $_.Exception.Message } | ConvertTo-Json
-                $buffer = [System.Text.Encoding]::UTF8.GetBytes($err)
-                $response.StatusCode = 500
-                $response.OutputStream.Write($buffer, 0, $buffer.Length)
+                    $resJson = @{ briefing = $briefingText; storyCount = $news.Count; timestamp = (Get-Date).ToString("g") } | ConvertTo-Json
+                    $buffer = [System.Text.Encoding]::UTF8.GetBytes($resJson)
+                    $response.ContentType = "application/json; charset=utf-8"
+                    $response.ContentLength64 = $buffer.Length
+                    $response.OutputStream.Write($buffer, 0, $buffer.Length)
+                } catch {
+                    $err = @{ error = $_.Exception.Message } | ConvertTo-Json
+                    $buffer = [System.Text.Encoding]::UTF8.GetBytes($err)
+                    $response.StatusCode = 500
+                    $response.ContentLength64 = $buffer.Length
+                    $response.OutputStream.Write($buffer, 0, $buffer.Length)
+                }
+                $response.Close()
+                continue
             }
-            $response.Close()
-            continue
-        }
 
-        # Static File Serving
-        if ($path -eq "/" -or $path -eq "") { $path = "/index.html" }
-        if ($path.EndsWith("/")) { $path += "index.html" }
-        $localPath = Join-Path $scriptDir ($path.TrimStart('/').Replace('/', '\'))
-        if ((Test-Path $localPath -PathType Container) -and (Test-Path (Join-Path $localPath "index.html"))) {
-            $localPath = Join-Path $localPath "index.html"
-        }
+            # API: /api/digest
+            if ($path -eq "/api/digest" -and $request.HttpMethod -eq "POST") {
+                try {
+                    $bodyReader = New-Object System.IO.StreamReader($request.InputStream, [System.Text.Encoding]::UTF8)
+                    $postData = $bodyReader.ReadToEnd() | ConvertFrom-Json
+                    $title = $postData.title
+                    $desc = $postData.description
+                    $src = $postData.source
 
-        if (Test-Path $localPath -PathType Leaf) {
-            $ext = [System.IO.Path]::GetExtension($localPath).ToLower()
-            $contentType = if ($MimeTypes.ContainsKey($ext)) { $MimeTypes[$ext] } else { "application/octet-stream" }
-            $bytes = [System.IO.File]::ReadAllBytes($localPath)
-            $response.ContentType = $contentType
-            $response.ContentLength64 = $bytes.Length
-            $response.OutputStream.Write($bytes, 0, $bytes.Length)
-        } else {
-            $response.StatusCode = 404
-            $notFound = [System.Text.Encoding]::UTF8.GetBytes("404 Not Found")
-            $response.OutputStream.Write($notFound, 0, $notFound.Length)
-        }
+                    $systemPrompt = "You are MyNewsLens Quick Digest engine. Summarize the following news item in exactly 2 bullet points (What happened, Why it matters), followed by a 1-line 'Critical Angle' on objectivity or context."
+                    $userPrompt = "Story: $title`nSource: $src`nDetails: $desc"
 
-        $response.Close()
+                    $aiPayload = @{
+                        model = "qwen3.8-27b"
+                        messages = @(
+                            @{ role = "system"; content = $systemPrompt },
+                            @{ role = "user"; content = $userPrompt }
+                        )
+                        temperature = 0.2
+                        max_tokens = 300
+                    } | ConvertTo-Json
+
+                    $aiRes = Invoke-RestMethod -Uri "http://127.0.0.1:8081/v1/chat/completions" -Method Post -ContentType "application/json" -Body $aiPayload -TimeoutSec 15
+                    $digestText = $aiRes.choices[0].message.content
+
+                    $resJson = @{ digest = $digestText; id = $postData.id } | ConvertTo-Json
+                    $buffer = [System.Text.Encoding]::UTF8.GetBytes($resJson)
+                    $response.ContentType = "application/json; charset=utf-8"
+                    $response.ContentLength64 = $buffer.Length
+                    $response.OutputStream.Write($buffer, 0, $buffer.Length)
+                } catch {
+                    $err = @{ error = $_.Exception.Message } | ConvertTo-Json
+                    $buffer = [System.Text.Encoding]::UTF8.GetBytes($err)
+                    $response.StatusCode = 500
+                    $response.ContentLength64 = $buffer.Length
+                    $response.OutputStream.Write($buffer, 0, $buffer.Length)
+                }
+                $response.Close()
+                continue
+            }
+
+            # Static File Serving
+            if ($path -eq "/" -or $path -eq "") { $path = "/index.html" }
+            if ($path.EndsWith("/")) { $path += "index.html" }
+            $localPath = Join-Path $scriptDir ($path.TrimStart('/').Replace('/', '\'))
+            if ((Test-Path $localPath -PathType Container) -and (Test-Path (Join-Path $localPath "index.html"))) {
+                $localPath = Join-Path $localPath "index.html"
+            }
+
+            if (Test-Path $localPath -PathType Leaf) {
+                $ext = [System.IO.Path]::GetExtension($localPath).ToLower()
+                $contentType = if ($MimeTypes.ContainsKey($ext)) { $MimeTypes[$ext] } else { "application/octet-stream" }
+                $bytes = [System.IO.File]::ReadAllBytes($localPath)
+                $response.ContentType = $contentType
+                $response.ContentLength64 = $bytes.Length
+                $response.OutputStream.Write($bytes, 0, $bytes.Length)
+            } else {
+                $response.StatusCode = 404
+                $notFound = [System.Text.Encoding]::UTF8.GetBytes("404 Not Found")
+                $response.ContentType = "text/plain; charset=utf-8"
+                $response.ContentLength64 = $notFound.Length
+                $response.OutputStream.Write($notFound, 0, $notFound.Length)
+            }
+        } catch {
+            Write-Warning "Request error on $path : $_"
+        } finally {
+            try { $response.Close() } catch {}
+        }
     }
 } finally {
     $listener.Stop()
